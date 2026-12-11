@@ -1099,6 +1099,62 @@
   .admin-modal-card {
     max-width: 880px;
   }
+  .online-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 980px;
+    background: var(--ok-bg);
+    color: var(--ok-ink);
+    border: 1px solid rgba(24, 128, 56, 0.16);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .online-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #188038;
+    animation: jtPulse 2.2s ease-in-out infinite;
+  }
+  @keyframes jtPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.85); }
+  }
+  .kpi-grid-5 {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .online-roster-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    background: var(--ok-bg);
+    border: 1px solid rgba(24, 128, 56, 0.14);
+    border-radius: 14px;
+    padding: 10px 14px;
+    margin-bottom: 18px;
+    font-size: 13.5px;
+    color: var(--ok-ink);
+  }
+  .online-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 980px;
+    background: #ffffff;
+    border: 1px solid rgba(24, 128, 56, 0.2);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-primary);
+  }
   .kpi-grid-4 {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1212,7 +1268,7 @@
   .audit-row:last-child { border-bottom: none; }
 
   @media (max-width: 640px) {
-    .kpi-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-grid-4, .kpi-grid-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .admin-form-grid { grid-template-columns: 1fr; }
     .auth-card { padding: 26px 20px; border-radius: 22px; }
   }
@@ -1272,6 +1328,7 @@
     .btn:active, .seg-btn:active, .chapter-item:active, .shot-index-btn:active {
       transform: none !important;
     }
+    .online-live-dot { animation: none !important; }
   }
 </style>
 </head>
@@ -1305,6 +1362,7 @@
       <button class="btn-nav-app" id="openAppDownloadBtn" type="button">下载 App</button>
       <a class="lan-dot-link" id="lanBadge" href="#lanPanel" style="display:none"><span class="lan-dot" aria-hidden="true"></span>本地引擎</a>
       <div class="user-account-bar hidden" id="userAccountBar">
+        <button class="online-live-pill" id="onlineCountPill" type="button" title="当前实时在线人数（每 30 秒自动刷新）"><span class="online-live-dot" aria-hidden="true"></span><span id="onlineCountText">在线 -- 人</span></button>
         <span class="user-role-chip" id="userBadgeText"></span>
         <button class="btn-nav-clear hidden" id="openAdminModalBtn" type="button">安全监控</button>
         <button class="btn-nav-clear" id="openChangePwdBtn" type="button">改密</button>
@@ -1969,12 +2027,15 @@
       </div>
     </div>
 
-    <div class="kpi-grid-4">
+    <div class="kpi-grid-5">
+      <div class="kpi-box"><div class="kpi-val" id="kpiOnlineNow" style="color:#137333">0</div><div class="kpi-lbl">实时在线</div></div>
       <div class="kpi-box"><div class="kpi-val" id="kpiActive24h">0</div><div class="kpi-lbl">24h 活跃账号</div></div>
       <div class="kpi-box"><div class="kpi-val" id="kpiLogins24h">0</div><div class="kpi-lbl">24h 成功登录</div></div>
       <div class="kpi-box"><div class="kpi-val" id="kpiBlocked24h">0</div><div class="kpi-lbl">失败 / 拦截</div></div>
       <div class="kpi-box"><div class="kpi-val" id="kpiAlerts24h">0</div><div class="kpi-lbl">风险告警</div></div>
     </div>
+
+    <div class="online-roster-strip hidden" id="adminOnlineUsersWrap"></div>
 
     <div class="alert-banner hidden" id="adminAlertsWrap"></div>
 
@@ -3217,7 +3278,54 @@
     }
   }
 
+  var presenceTimer = null;
+
+  function updateOnlineCountUI(cnt) {
+    var txtEl = document.getElementById('onlineCountText');
+    if (txtEl) {
+      txtEl.textContent = (typeof cnt === 'number' && cnt >= 0) ? ('在线 ' + cnt + ' 人') : '在线 -- 人';
+    }
+  }
+
+  function pingPresence() {
+    if (!CURRENT_USER) return Promise.resolve(null);
+    return apiAdminOrAuth('/presence', '/api/auth/presence', 'POST', {}).then(function(res){
+      if (res && res.ok && res.data && res.data.ok) {
+        updateOnlineCountUI(Number(res.data.online_count || 0));
+        return res.data;
+      }
+      return null;
+    }).catch(function(){ return null; });
+  }
+
+  function stopPresenceHeartbeat() {
+    if (presenceTimer) {
+      clearInterval(presenceTimer);
+      presenceTimer = null;
+    }
+  }
+
+  function startPresenceHeartbeat() {
+    stopPresenceHeartbeat();
+    pingPresence();
+    presenceTimer = setInterval(function(){
+      if (CURRENT_USER && document.visibilityState !== 'hidden') {
+        pingPresence();
+      }
+    }, 30000);
+  }
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', function(){
+      if (CURRENT_USER && document.visibilityState === 'visible') {
+        pingPresence();
+      }
+    });
+  }
+
   function forceLockOut(reasonMsg) {
+    stopPresenceHeartbeat();
+    updateOnlineCountUI(-1);
     clearStoredSession();
     DATA = null;
     CURRENT_USER = null;
@@ -3330,10 +3438,31 @@
   function renderAdminSnapshot(snap) {
     LAST_ADMIN_SNAPSHOT = snap;
     var sum = snap.monitoring_summary || {};
+    var onlineNow = Number(sum.online_now || 0);
+    var onlineEl = document.getElementById('kpiOnlineNow');
+    if (onlineEl) onlineEl.textContent = String(onlineNow);
+    updateOnlineCountUI(onlineNow);
     document.getElementById('kpiActive24h').textContent = String(sum.active_users_24h || 0);
     document.getElementById('kpiLogins24h').textContent = String(sum.logins_24h || 0);
     document.getElementById('kpiBlocked24h').textContent = String((sum.failed_logins_24h || 0) + (sum.blocked_attempts_24h || 0));
     document.getElementById('kpiAlerts24h').textContent = String(sum.alerts_count || 0);
+
+    var onlineWrap = document.getElementById('adminOnlineUsersWrap');
+    var onlineUsers = sum.online_users || [];
+    if (onlineWrap) {
+      if (onlineUsers.length) {
+        onlineWrap.classList.remove('hidden');
+        onlineWrap.innerHTML = '<strong>当前在线（' + onlineUsers.length + ' 人 · 2 分钟活跃窗口）：</strong>' +
+          onlineUsers.map(function(ou){
+            var rl = ou.role === 'admin' ? '管理员' : '编剧';
+            var dn = ou.display_name && ou.display_name !== ou.username ? (' · ' + esc(ou.display_name)) : '';
+            return '<span class="online-chip"><span class="online-live-dot" aria-hidden="true"></span>' + esc(ou.username) + dn + ' (' + rl + ')</span>';
+          }).join('');
+      } else {
+        onlineWrap.classList.remove('hidden');
+        onlineWrap.innerHTML = '<strong>当前在线（0 人）：</strong>最近 2 分钟内暂无活跃会话。';
+      }
+    }
 
     var alertBox = document.getElementById('adminAlertsWrap');
     var alerts = sum.alerts || [];
@@ -3361,6 +3490,7 @@
       var isSelf = CURRENT_USER && u.user_id === CURRENT_USER.user_id;
       var active = u.status === 'active';
       var pill = active ? '<span class="status-pill-ok">正常使用</span>' : '<span class="status-pill-ban">已停用</span>';
+      var onlineBadge = u.is_online ? ' <span class="status-pill-ok">● 实时在线</span>' : '';
       var roleLbl = u.role === 'admin' ? '管理员' : '编剧';
       var expTxt = u.expires_at ? ('到期: ' + formatShortTime(u.expires_at)) : '长期有效';
       var ipTxt = ' · 近24h IP数: ' + (u.distinct_ips_24h || 0) + (u.last_ip ? (' (' + esc(u.last_ip) + ')') : '');
@@ -3373,7 +3503,7 @@
             '<button class="btn compact secondary-fill adm-del-btn" type="button" data-uid="' + esc(u.user_id) + '" data-uname="' + esc(u.username) + '">删除</button>' +
           '</div>';
       return '<div class="admin-user-row">' +
-        '<div><strong>' + esc(u.username) + '</strong> (' + esc(u.display_name || u.username) + ' · ' + roleLbl + ') ' + pill +
+        '<div><strong>' + esc(u.username) + '</strong> (' + esc(u.display_name || u.username) + ' · ' + roleLbl + ') ' + pill + onlineBadge +
         '<div class="admin-user-meta">累计登录 ' + (u.login_count || 0) + ' 次 · 最近 ' + esc(formatShortTime(u.last_login_at)) + ' · ' + esc(expTxt) + ipTxt + noteTxt + '</div></div>' +
         btns + '</div>';
     }).join('');
@@ -3461,6 +3591,22 @@
         var np = document.getElementById('newAcctPassword');
         if (np && !np.value) np.value = generateStrongPwd();
         loadAdminDashboard();
+      };
+    }
+    var onlinePill = document.getElementById('onlineCountPill');
+    if (onlinePill) {
+      onlinePill.onclick = function(){
+        if (CURRENT_USER && CURRENT_USER.role === 'admin') {
+          var m = document.getElementById('adminUsersModal');
+          if (m) m.classList.remove('hidden');
+          var np = document.getElementById('newAcctPassword');
+          if (np && !np.value) np.value = generateStrongPwd();
+          loadAdminDashboard();
+        } else {
+          pingPresence().then(function(d){
+            if (d) toast('当前实时在线 ' + (d.online_count || 0) + ' 人');
+          });
+        }
       };
     }
     var closeAdminBtn = document.getElementById('closeAdminModalBtn');
@@ -3778,6 +3924,7 @@
     }
     bindJinTaiStudioOnce();
     refreshStudioJobs();
+    startPresenceHeartbeat();
   }
 
   var studioEventsBound = false;
